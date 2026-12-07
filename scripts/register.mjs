@@ -32,7 +32,7 @@ import {
   createCredentialPayload,
   createIdentityRequest,
   getAccountAddress,
-  serializeCredentialDeploymentTransactionForSubmission,
+  serializeCredentialDeploymentPayload,
   signCredentialTransaction,
 } from "@concordium/web-sdk";
 import { buildAgentCard } from "../src/agent-card.mjs";
@@ -52,8 +52,25 @@ const state = existsSync(statePath) ? JSON.parse(readFileSync(statePath, "utf8")
 const saveState = () => writeFileSync(statePath, JSON.stringify(state, null, 2), { mode: 0o600 });
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
+
+// The egress proxy intermittently cuts sockets mid-response; retry
+// network-level failures with backoff (HTTP error statuses pass through).
+async function fetchRetry(url, opts = {}, tries = 6) {
+  let lastErr;
+  for (let i = 0; i < tries; i++) {
+    try {
+      return await fetch(url, { ...opts, signal: AbortSignal.timeout(240_000) });
+    } catch (e) {
+      lastErr = e;
+      log(`fetch retry ${i + 1}/${tries} for ${url}: ${e.cause?.code ?? e.name}`);
+      await new Promise((r) => setTimeout(r, 2000 * 2 ** i));
+    }
+  }
+  throw lastErr;
+}
+
 async function fetchJson(url, opts = {}) {
-  const res = await fetch(url, { ...opts, signal: AbortSignal.timeout(60_000) });
+  const res = await fetchRetry(url, opts);
   const text = await res.text();
   let body;
   try { body = JSON.parse(text); } catch { body = text; }
@@ -66,10 +83,9 @@ let rpcId = 1;
 async function mcpRpc(method, params) {
   const headers = { "content-type": "application/json", accept: "application/json, text/event-stream" };
   if (mcpSession) headers["mcp-session-id"] = mcpSession;
-  const res = await fetch(`${MCP}/mcp`, {
+  const res = await fetchRetry(`${MCP}/mcp`, {
     method: "POST", headers,
     body: JSON.stringify({ jsonrpc: "2.0", id: rpcId++, method, params }),
-    signal: AbortSignal.timeout(60_000),
   });
   mcpSession = res.headers.get("mcp-session-id") ?? mcpSession;
   const text = await res.text();
@@ -107,6 +123,69 @@ async function submitAndWait(finalized, label) {
   return { hash: hashStr, summary };
 }
 
+
+// Testnet identity issuance is a redirect flow (identity-provider-service):
+// GET /api/v1/identity?response_type=code&redirect_uri=..&state={"idObjectRequest":..}
+//   -> 302 to the test verifier attribute form -> POST /api/submit
+//   -> 302 to /api/v1/identity/create/{hash} -> 302 to redirect_uri#code_uri=..
+//   -> poll code_uri until {status:"done", token:{identityObject}}.
+async function requestTestnetIdentity(idReq, issuanceStart) {
+  const v1 = issuanceStart.replace("/api/v0/", "/api/v1/");
+  const state = encodeURIComponent(JSON.stringify({ idObjectRequest: idReq }));
+  const start = `${v1}?response_type=code&redirect_uri=${encodeURIComponent("https://example.com/callback")}&state=${state}`;
+  log("requesting testnet identity (v1 redirect flow) from", v1);
+  let res = await fetchRetry(start, { redirect: "manual" });
+  let loc = res.headers.get("location");
+  if (res.status !== 302 || !loc) {
+    throw new Error(`identity start: HTTP ${res.status} ${(await res.text()).slice(0, 300)}`);
+  }
+  // Verifier attribute form.
+  const formRes = await fetchRetry(loc, { redirect: "manual" });
+  const html = await formRes.text();
+  const fields = {};
+  for (const tag of html.match(/<input[^>]*type="hidden"[^>]*>/g) ?? []) {
+    const name = tag.match(/name="([^"]*)"/)?.[1];
+    const value = tag.match(/value="([^"]*)"/)?.[1] ?? "";
+    if (name) fields[name] = value;
+  }
+  Object.assign(fields, {
+    firstName: "John", lastName: "Doe", sex: "1", dob: "19700101",
+    countryOfResidence: "DE", nationality: "DE",
+    idDocType: "1", idDocNo: "1234567890", idDocIssuer: "DE",
+    idDocIssuedAt: "20200401", idDocExpiresAt: "20291231",
+    nationalIdNo: "1234567890", taxIdNo: "",
+    expiry: "2031-12",
+  });
+  const submitUrl = new URL("/api/submit", loc).toString();
+  res = await fetchRetry(submitUrl, {
+    method: "POST", redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(fields).toString(),
+  });
+  loc = res.headers.get("location");
+  // Follow redirects until code_uri appears.
+  for (let hop = 0; hop < 6 && loc; hop++) {
+    const codeUri = loc.match(/code_uri=([^&\s]+)/)?.[1];
+    if (codeUri) {
+      const url = decodeURIComponent(codeUri);
+      log("polling identity object at", url);
+      for (let i = 0; i < 30; i++) {
+        const poll = await fetchJson(url);
+        if (poll.body?.status === "done") return poll.body.token.identityObject;
+        if (poll.body?.status === "error") throw new Error(`identity error: ${JSON.stringify(poll.body).slice(0, 300)}`);
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+      throw new Error("identity object polling timed out");
+    }
+    res = await fetchRetry(loc, { redirect: "manual" });
+    loc = res.headers.get("location");
+    if (!loc && res.status >= 400) {
+      throw new Error(`identity flow HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    }
+  }
+  throw new Error("identity flow: no code_uri redirect received");
+}
+
 // --- 1. seed + testnet identity ---------------------------------------------
 const seedPath = KEYS + "seed.hex";
 if (!existsSync(seedPath)) {
@@ -131,20 +210,7 @@ if (existsSync(identityPath)) {
     ipInfo: ipEntry.ipInfo, globalContext, arsInfos: ipEntry.arsInfos,
     arThreshold: 1, seed, net: "Testnet", identityIndex: 0,
   });
-  log("requesting testnet identity from", ipEntry.metadata.issuanceStart);
-  const res = await fetchJson(ipEntry.metadata.issuanceStart, {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify(idReq),
-  });
-  log("issuance HTTP", res.status);
-  if (!res.ok) {
-    console.error("Identity issuance failed:", JSON.stringify(res.body).slice(0, 500));
-    console.error("Fallback: create the identity in Concordium Wallet for Web on testnet");
-    console.error("(Concordium testnet IP, no ID needed), export the account key, and");
-    console.error("re-run with the exported identity placed at", identityPath);
-    process.exit(1);
-  }
-  identity = res.body;
+  identity = await requestTestnetIdentity(idReq, ipEntry.metadata.issuanceStart);
   writeFileSync(identityPath, JSON.stringify(identity, null, 2), { mode: 0o600 });
 }
 const idObject = identity.value ?? identity;
@@ -164,7 +230,7 @@ if (!state.account) {
   const address = getAccountAddress(payload.unsignedCdi.credId).toString();
   log("deploying credential for new account", address);
   const signature = await signCredentialTransaction(payload, signingKey);
-  const raw = serializeCredentialDeploymentTransactionForSubmission(payload, [signature]);
+  const raw = serializeCredentialDeploymentPayload([signature], payload);
   const hash = await client.sendCredentialDeploymentTransaction(raw, expiry);
   log("credential deployment submitted:", hash.toString());
   await client.waitForTransactionFinalization(hash, 180_000);
