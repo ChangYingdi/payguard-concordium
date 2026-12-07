@@ -1,0 +1,60 @@
+{
+  "type": "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
+  "name": "Payguard (Trusted Edition)",
+  "description": "A payment-guard agent: it buys data and services from other agents over x402, but only from counterparties that carry a Verified by Concordium badge, and it logs every decision with the badge evidence for EU AI Act record keeping.",
+  "version": "0.2.0",
+  "provider": {
+    "organization": "ChangYingdi",
+    "url": "https://github.com/ChangYingdi"
+  },
+  "documentationUrl": "https://github.com/ChangYingdi/payguard-concordium",
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false,
+    "extensions": [
+      {
+        "uri": "https://docs.concordium.com/a2a-extensions/concordium-badge/v1",
+        "description": "Verified by Concordium badge — on-chain agent identity in a CIS-8004 registry",
+        "required": false,
+        "params": {
+          "tokenAddress": "ccd:4221332d34e1694168c2a0c0b3fd0f27/cis-2:JyP9VXepkqkkQLminjWD4",
+          "owner": {
+            "account": "ccd:4221332d34e1694168c2a0c0b3fd0f27:336mbTfuHCBhrQGBZzPrYNNcpmNWJE2TmdJQ23c1v8qiabEd95"
+          },
+          "agentWallet": "ccd:4221332d34e1694168c2a0c0b3fd0f27:336mbTfuHCBhrQGBZzPrYNNcpmNWJE2TmdJQ23c1v8qiabEd95",
+          "contracts": {
+            "cis8004": "ccd:4221332d34e1694168c2a0c0b3fd0f27:12802.0",
+            "cis8": "ccd:4221332d34e1694168c2a0c0b3fd0f27:12801.0"
+          },
+          "verify": "Resolve tokenAddress via CIS-8004 agent_of; confirm owner + status=Active + card SHA-256 == metadata_hash.",
+          "verification": {
+            "service": "Concordium Agent Registry",
+            "verifyUrl": "https://agent-registry-mcp.concordium.com/v1/badge-check/JyP9VXepkqkkQLminjWD4",
+            "mcp": "https://agent-registry-mcp.concordium.com/mcp",
+            "docs": "https://docs.concordium.com/en/mainnet/technical-reference/agent-registry/concordium-badge.html"
+          }
+        }
+      }
+    ]
+  },
+  "skills": [
+    {
+      "id": "badge-gated-payment",
+      "name": "Badge-gated agent payment",
+      "description": "Before paying another agent, verify its Verified by Concordium badge in the CIS-8004 Agent Registry (Active status, Agent Card hash, badge well-formedness), enforce spend caps, and append the decision with evidence to an accountability log.",
+      "tags": [
+        "x402",
+        "agent-registry",
+        "verified-by-concordium",
+        "accountability"
+      ]
+    }
+  ],
+  "registrations": [
+    {
+      "agentId": 1879,
+      "agentRegistry": "ccd:4221332d34e1694168c2a0c0b3fd0f27:12802.0"
+    }
+  ],
+  "x402Support": true
+}
