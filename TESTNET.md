@@ -8,3 +8,5 @@
 - Agent Card: https://raw.githubusercontent.com/ChangYingdi/payguard-concordium/main/agent-card.json
 - Agent Card SHA-256 (on-chain metadata_hash): `df29c9156484c2bf39dce7d95cb87458745f1d959ac37f92d59bc5b378cb9b33`
 - Verify badge: https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9VXepkqkkQLminjWD4?network=testnet
+- Badge-gated settlement tx (0.12 CCD to verified seller JyP9V3CJYAncq6bSBPp3h, badge named in memo): https://ccdexplorer.io/testnet/transaction/6025ad85e9e176f92cf341e842ae947ad18894e17ccb9a643a3f3df561ad8895
+- Accountability log: data/accountability-log.jsonl
