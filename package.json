@@ -1,0 +1,17 @@
+{
+  "description": "Payguard, Trusted Edition: an existing x402 payment-guard agent made accountable on Concordium \u2014 Verified by Concordium badge checks before any agent-to-agent payment, ERC-8004 Agent Card, and an append-only accountability log.",
+  "license": "ISC",
+  "name": "payguard-concordium",
+  "scripts": {
+    "demo": "node src/demo.mjs",
+    "test": "node --test test/*.test.mjs",
+    "demo:offline": "node src/demo.mjs --offline",
+    "register": "node scripts/register.mjs",
+    "pay": "node scripts/pay-verified.mjs"
+  },
+  "type": "module",
+  "version": "0.2.0",
+  "dependencies": {
+    "@concordium/web-sdk": "^12.1.0"
+  }
+}
